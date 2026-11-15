@@ -1,0 +1,78 @@
+:root {
+  --font-sans: 'Nunito', 'Baloo 2', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: 'Baloo 2', 'Nunito', system-ui, sans-serif;
+  --ink: #33413a;
+  --ink-soft: #6d7d74;
+  --ink-faint: #98a69d;
+  --cream: #fdf8ec;
+  --card: #ffffff;
+  --line: #e8e3d4;
+  --green: #4f9e6b;
+  --green-deep: #2f7a4d;
+  --green-soft: #e7f5e4;
+  --sky: #63c7f0;
+  --earth: #c98a3a;
+  --accent: #4f9e6b;
+  --accent-soft: #e7f5e4;
+  --radius-lg: 26px;
+  --radius-md: 18px;
+  --radius-sm: 12px;
+  --shadow-soft: 0 18px 40px -24px rgba(59, 79, 63, 0.45);
+  --shadow-card: 0 22px 45px -30px rgba(59, 79, 63, 0.5), 0 2px 6px rgba(59, 79, 63, 0.05);
+
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--ink);
+  background: #eef6e7;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow-x: hidden;
+}
+
+h1,
+h2,
+h3,
+p,
+ol,
+ul {
+  margin: 0;
+}
+
+button {
+  font-family: inherit;
+  color: inherit;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+
+button:focus-visible {
+  outline: 3px solid rgba(79, 158, 107, 0.55);
+  outline-offset: 3px;
+}
+
+img {
+  max-width: 100%;
+  display: block;
+}
+
+::selection {
+  background: #c9ecb4;
+}
