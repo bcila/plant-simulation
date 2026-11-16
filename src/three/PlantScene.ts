@@ -55,7 +55,8 @@ function leafGeometry(length: number, width: number, curl = 0.35) {
     curveSegments: 10,
   })
   geo.translate(0, 0, -0.009)
-  geo.rotateX(-Math.PI / 2)
+  // Yaprak ucu yerel +Z yönüne baksın; eklendiği noktadan dışarı doğru uzansın.
+  geo.rotateX(Math.PI / 2)
   if (curl !== 0) {
     const pos = geo.attributes.position
     for (let i = 0; i < pos.count; i++) {
@@ -95,9 +96,24 @@ interface LeafOptions {
   x?: number
   z?: number
   curl?: number
-  /** Fasulye gibi üçlü bileşik yaprak: petiyol ucunda üç yaprakçık. */
-  compound?: boolean
+  /** Bileşik yaprak: 3 = fasulye üçlüsü, 5 = domates tüysü yaprağı. */
+  leaflets?: 0 | 3 | 5
 }
+
+/** Bileşik yaprak yerleşimleri: [rachis üzerindeki konum (0-1), yan açı, boy ölçeği]. */
+const TRIFOLIATE_LAYOUT: [number, number, number][] = [
+  [0.72, -1.05, 0.86],
+  [0.72, 1.05, 0.86],
+  [0.95, 0, 1],
+]
+
+const PINNATE_LAYOUT: [number, number, number][] = [
+  [0.26, -1.28, 0.72],
+  [0.26, 1.28, 0.72],
+  [0.54, -1.02, 0.85],
+  [0.54, 1.02, 0.85],
+  [0.94, 0, 1],
+]
 
 /* ---------- sahne ---------- */
 
@@ -234,7 +250,8 @@ export class PlantScene {
     this.buildTools()
     this.setupPollen()
 
-    this.plantAnchor.position.y = 1.25
+    // Bitki toprağın hemen üstünde oturur (toprak yüzeyi soilTopY'de).
+    this.plantAnchor.position.y = 1.343
     this.swayGroup.add(this.plantTop)
     this.plantAnchor.add(this.swayGroup)
     this.plantAnchor.add(this.rootsGroup)
@@ -402,36 +419,94 @@ export class PlantScene {
     band.position.y = 1.0
     this.scene.add(band)
 
-    // toprak gövdesi: saksıyla aynı kesite sahip, önden kökler görünür
+    /*
+     * Toprak: saksının iç yüzeyini takip eden, kesiti düz kapatılmış bir dolgu.
+     * Saksı profili en üstte (0.885, 1.30) noktasında biter; toprak da orada
+     * duvarın hemen içinde durur ve ağız halkasının (y ≈ 1.355) altına kadar
+     * yükselir. Böylece üstte ne boşluk ne de dışa taşma olur.
+     *
+     *   saksı (r, y) → toprak (r, y)
+     *   (0.67, 0.20) → (0.659, 0.20)
+     *   (0.66, 0.34) → (0.649, 0.34)
+     *   (0.75, 0.78) → (0.739, 0.78)
+     *   (0.88, 1.12) → (0.869, 1.12)
+     *   (0.885, 1.30) → (0.874, 1.32)
+     */
+    const soilProfile: [number, number][] = [
+      [0, 0.2],
+      [0.659, 0.2],
+      [0.649, 0.34],
+      [0.739, 0.78],
+      [0.869, 1.12],
+      [0.872, 1.25],
+      [0.874, 1.32],
+      // ağız halkasının hemen altında, hafifçe içe kıvrılan toprak sırtı
+      [0.869, 1.338],
+      [0.86, 1.344],
+    ]
+    const soilTopY = 1.344
+    const soilTopR = 0.869
+    // Kesit yüzeyleri saksının kesit düzlemleriyle tam aynı açıda olmalı;
+    // böylece ne çentik kalır ne de toprak saksı duvarının dışına taşar.
+    const soilStart = start
+    const soilLength = length
+
     const soil = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.9, 0.55, 1.04, 96, 1, false, start + 0.04, length - 0.08),
+      new THREE.LatheGeometry(
+        soilProfile.map(([r, y]) => new THREE.Vector2(r, y)),
+        96,
+        soilStart,
+        soilLength,
+      ),
       this.soilMaterial,
     )
-    soil.position.y = 0.715
     soil.receiveShadow = true
     soil.renderOrder = 2
     this.scene.add(soil)
 
-    // toprak yüzeyi (kesitli)
+    // Kesit yüzleri: toprağın iki açık ucunu kapatan düzlemler (kökler görünürken de okunur kalır).
+    const soilFace = new THREE.Shape()
+    soilFace.moveTo(soilProfile[0][0], soilProfile[0][1])
+    for (const [r, y] of soilProfile.slice(1)) soilFace.lineTo(r, y)
+    soilFace.lineTo(0, soilTopY)
+    soilFace.closePath()
+    const soilFaceGeo = new THREE.ShapeGeometry(soilFace, 24)
+    for (const phi of [soilStart, soilStart + soilLength]) {
+      const face = new THREE.Mesh(soilFaceGeo, this.soilMaterial)
+      // Şekil XY düzleminde (x = yarıçap, y = yükseklik). LatheGeometry φ açısında
+      // (sin φ, y, cos φ) noktası üretir; yani geometrik yön 90° − φ'dir. Y ekseni
+      // etrafında φ − 90° döndürmek şeklin x eksenini o yöne getirir.
+      face.rotation.y = phi - Math.PI / 2
+      face.renderOrder = 2
+      face.receiveShadow = true
+      this.scene.add(face)
+    }
+
+    /*
+     * Toprak yüzeyi: tam daire. Gövde kesitli kalır (kökler yandan görünür),
+     * ama üst yüzey 360° kapanır; böylece kesit açıklığından bakıldığında
+     * gökyüzü/arka plan görünmez ve ağız ile toprak arasında boşluk kalmaz.
+     */
     const surface = new THREE.Mesh(
-      new THREE.CircleGeometry(0.902, 64, start + 0.05, length - 0.1),
+      new THREE.CircleGeometry(soilTopR, 96),
       this.soilSurfaceMaterial,
     )
     surface.rotation.x = -Math.PI / 2
-    surface.position.y = 1.25
+    surface.position.y = soilTopY
     surface.receiveShadow = true
+    surface.renderOrder = 2
     this.scene.add(surface)
 
-    // toprak yumruları ve çakıllar
+    // toprak yumruları ve çakıllar: yüzey tam daire olduğu için her yöne dağılabilir
     const lumpMat = new THREE.MeshStandardMaterial({ color: 0x543a29, roughness: 1 })
     for (let i = 0; i < 14; i++) {
-      const a = (i / 14) * Math.PI * 2
-      const r = 0.4 + rnd(i + 3) * 0.42
+      const a = (i / 14) * Math.PI * 2 + rnd(i + 11) * 0.35
+      const r = 0.32 + rnd(i + 3) * 0.46
       const lump = new THREE.Mesh(
         new THREE.IcosahedronGeometry(0.05 + rnd(i) * 0.045, 0),
         lumpMat,
       )
-      lump.position.set(Math.cos(a) * r, 1.255, Math.sin(a) * r)
+      lump.position.set(Math.cos(a) * r, 1.353, Math.sin(a) * r)
       lump.scale.y = 0.55
       lump.rotation.set(rnd(i) * 3, rnd(i + 9) * 3, 0)
       this.scene.add(lump)
@@ -439,9 +514,9 @@ export class PlantScene {
     const pebbleMat = new THREE.MeshStandardMaterial({ color: 0x9a8a72, roughness: 0.9 })
     for (let i = 0; i < 5; i++) {
       const a = rnd(i + 20) * Math.PI * 2
-      const r = 0.55 + rnd(i + 40) * 0.28
+      const r = 0.48 + rnd(i + 40) * 0.32
       const pebble = new THREE.Mesh(new THREE.DodecahedronGeometry(0.045, 0), pebbleMat)
-      pebble.position.set(Math.cos(a) * r, 1.27, Math.sin(a) * r)
+      pebble.position.set(Math.cos(a) * r, 1.357, Math.sin(a) * r)
       pebble.scale.set(1, 0.7, 1.2)
       this.scene.add(pebble)
     }
@@ -707,28 +782,32 @@ export class PlantScene {
           : opts.color === 2
             ? this.leafDarkMat
             : this.leafMat
-    if (opts.compound) {
-      const petiole = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.009, 0.011, opts.length * 0.42, 6),
+    const leaflets = opts.leaflets ?? 0
+    if (leaflets > 0) {
+      const layout = leaflets === 5 ? PINNATE_LAYOUT : TRIFOLIATE_LAYOUT
+      // yaprakçıkları taşıyan eksen (rachis)
+      const rachis = opts.length * (leaflets === 5 ? 0.8 : 0.62)
+      const stalk = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.008, 0.011, rachis, 6),
         this.stemMat,
       )
-      petiole.rotation.x = Math.PI / 2
-      petiole.position.z = opts.length * 0.21
-      tiltGroup.add(petiole)
-      const leafletLen = opts.length * 0.62
-      const leafletWid = opts.width * 0.62
-      for (const [side, scale] of [
-        [0, 1],
-        [-0.85, 0.86],
-        [0.85, 0.86],
-      ] as [number, number][]) {
+      stalk.rotation.x = Math.PI / 2
+      stalk.position.z = rachis / 2
+      stalk.castShadow = true
+      tiltGroup.add(stalk)
+      for (const [at, side, scale] of layout) {
         const sub = new THREE.Group()
-        sub.position.z = opts.length * 0.42
+        sub.position.z = rachis * at
         sub.rotation.y = side
         const subTilt = new THREE.Group()
-        subTilt.rotation.x = side === 0 ? 0.1 : 0.28
+        // yan yaprakçıklar hafifçe aşağı, uçtaki daha dik dursun
+        subTilt.rotation.x = 0.1 + Math.abs(side) * 0.1
         const mesh = new THREE.Mesh(
-          leafGeometry(leafletLen * scale, leafletWid * scale, opts.curl ?? 0.2),
+          leafGeometry(
+            opts.length * 0.6 * scale,
+            opts.width * 0.58 * scale,
+            opts.curl ?? 0.2,
+          ),
           mat,
         )
         mesh.castShadow = true
@@ -767,6 +846,44 @@ export class PlantScene {
     mesh.castShadow = true
     parent.add(mesh)
     return { mesh, curve }
+  }
+
+  /**
+   * Küçük beş taç yapraklı çiçek. Yapraklar düz disk değil, hafif kadeh
+   * biçiminde açılır; `face` çiçeğin baktığı yönü belirler.
+   */
+  private flower(
+    parent: THREE.Object3D,
+    at: THREE.Vector3,
+    face: THREE.Vector3,
+    radius: number,
+    petalMat: THREE.Material,
+    coreMat: THREE.Material,
+    petalCount = 5,
+  ) {
+    const g = new THREE.Group()
+    g.position.copy(at)
+    const up = new THREE.Vector3(0, 0, 1)
+    g.quaternion.setFromUnitVectors(up, face.clone().normalize())
+
+    const petalGeo = new THREE.SphereGeometry(radius, 12, 8)
+    const cup = radius * 0.55
+    for (let p = 0; p < petalCount; p++) {
+      const a = (p / petalCount) * Math.PI * 2
+      const petal = new THREE.Mesh(petalGeo, petalMat)
+      petal.scale.set(1.75, 0.36, 1)
+      petal.position.set(Math.cos(a) * radius * 0.8, Math.sin(a) * radius * 0.8, cup)
+      // uzun eksen dışa bakar, hafifçe yukarı kıvrılarak kadeh oluşturur
+      petal.rotation.set(0, -0.5, a)
+      petal.castShadow = true
+      g.add(petal)
+    }
+    const core = new THREE.Mesh(new THREE.SphereGeometry(radius * 0.55, 10, 8), coreMat)
+    core.position.z = cup + radius * 0.18
+    core.scale.z = 0.6
+    g.add(core)
+    parent.add(g)
+    return g
   }
 
   private buildRoots(parent: THREE.Group, stage: number) {
@@ -893,11 +1010,21 @@ export class PlantScene {
         half.castShadow = true
         g.add(half)
       }
+      // toprağı delip çıkan sürgün: önce kanca gibi kıvrılır
       const shootMat = new THREE.MeshStandardMaterial({ color: 0x9ecb74, roughness: 0.7 })
-      const shoot = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.1, 4, 8), shootMat)
-      shoot.position.set(0, 0.12, 0)
-      shoot.rotation.z = 0.12
-      g.add(shoot)
+      const sprout = new THREE.Group()
+      this.stem(sprout, [
+        [0, 0.02, 0],
+        [0.015, 0.1, 0.005],
+        [0.05, 0.17, 0.01],
+        [0.085, 0.2, 0.015],
+      ], 0.019)
+      // kancanın ucundaki küçük kıvrık uç
+      const hook = new THREE.Mesh(new THREE.SphereGeometry(0.026, 12, 10), shootMat)
+      hook.scale.set(1, 0.7, 0.9)
+      hook.position.set(0.1, 0.195, 0.017)
+      sprout.add(hook)
+      g.add(sprout)
       return g
     }
 
@@ -915,23 +1042,27 @@ export class PlantScene {
           : plantId === 'sunflower'
             ? { len: 0.15, wid: 0.09 }
             : { len: 0.12, wid: 0.075 }
+      // kotiledonlar: gövdenin ucunda sağa ve sola açılan iki tohum yaprağı
       for (const dir of [-1, 1]) {
         this.leaf(g, {
-          y: h,
-          angle: dir < 0 ? 0 : Math.PI,
-          length: coty.len,
-          width: coty.wid,
-          tilt: 0.55,
+          y: h - 0.02,
+          angle: (dir * Math.PI) / 2,
+          length: coty.len * 1.12,
+          width: coty.wid * 0.82,
+          // yataya yakın durur, uçları hafifçe aşağı sarkar
+          tilt: 0.16,
           color: 1,
-          x: dir * 0.02,
-          curl: 0.15,
+          x: dir * 0.014,
+          curl: -0.12,
         })
       }
+      // henüz açılmamış tepe tomurcuğu
       const tip = new THREE.Mesh(
-        new THREE.SphereGeometry(0.025, 10, 8),
+        new THREE.SphereGeometry(0.019, 10, 8),
         new THREE.MeshStandardMaterial({ color: 0x8bc46b, roughness: 0.7 }),
       )
-      tip.position.y = h + 0.01
+      tip.scale.set(0.85, 1.25, 0.85)
+      tip.position.y = h + 0.012
       g.add(tip)
       return g
     }
@@ -952,36 +1083,50 @@ export class PlantScene {
       [0, top, 0],
     ]
     this.stem(g, pts, 0.026)
+    const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)))
 
-    const nodes = stage >= 4 ? 4 : 3
+    // Üçlü bileşik yapraklar gövde boyunca sarmal (altın açı) dizilir.
+    const nodes = stage >= 4 ? 5 : 4
     for (let i = 0; i < nodes; i++) {
-      const y = 0.16 + (i * (top - 0.26)) / Math.max(1, nodes - 1)
-      for (let l = 0; l < 2; l++) {
-        const angle = i * 2.2 + l * Math.PI + 0.4
-        this.leaf(g, {
-          y: y + l * 0.035,
-          angle,
-          length: 0.3 + rnd(i * 3 + l) * 0.06,
-          width: 0.19,
-          tilt: 0.3 + rnd(i + l) * 0.14,
-          color: l === 1 ? 1 : undefined,
-          x: Math.cos(angle) * 0.02,
-          z: Math.sin(angle) * 0.02,
-          curl: 0.1,
-          compound: true,
-        })
-      }
+      const t = 0.2 + (i / Math.max(1, nodes - 1)) * 0.64
+      const p = curve.getPoint(t)
+      const angle = i * 2.399 + 0.45
+      this.leaf(g, {
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        angle,
+        length: 0.29 + (i / nodes) * 0.05 + rnd(i) * 0.02,
+        width: 0.185,
+        tilt: 0.28 + (i % 2) * 0.12,
+        color: i % 2 === 0 ? 1 : undefined,
+        curl: 0.12,
+        leaflets: 3,
+      })
     }
 
-    // ince sarmaşık uzantıları
+    // yan sürgünler: uçlarında birer yaprak
+    const shoots: { from: THREE.Vector3; to: THREE.Vector3; angle: number }[] = []
     for (let i = 0; i < 2; i++) {
-      const y0 = top * (0.55 + i * 0.22)
-      this.branch(
-        g,
-        new THREE.Vector3(0.02, y0, 0),
-        new THREE.Vector3(0.26 + i * 0.06, y0 + 0.24, 0.14 - i * 0.12),
-        0.007,
-      )
+      const from = curve.getPoint(0.42 + i * 0.24)
+      const angle = i * 2.4 + 2.2
+      const to = from
+        .clone()
+        .add(new THREE.Vector3(Math.cos(angle) * 0.21, 0.15, Math.sin(angle) * 0.21))
+      this.branch(g, from, to, 0.008)
+      this.leaf(g, {
+        x: to.x,
+        y: to.y,
+        z: to.z,
+        angle: angle + 0.2,
+        length: 0.22,
+        width: 0.14,
+        tilt: 0.34,
+        color: 1,
+        curl: 0.12,
+        leaflets: 3,
+      })
+      shoots.push({ from, to, angle })
     }
 
     if (stage >= 4) {
@@ -990,48 +1135,53 @@ export class PlantScene {
         color: 0xb28bc9,
         roughness: 0.6,
       })
-      for (let i = 0; i < 3; i++) {
-        const angle = i * 2.2 + 0.5
-        const y = top * (0.6 + i * 0.8 * 0.1) + 0.06
-        const f = new THREE.Group()
-        f.position.set(Math.cos(angle) * 0.24, y, Math.sin(angle) * 0.24)
-        for (let p = 0; p < 5; p++) {
-          const petal = new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 8), flowerMat)
-          petal.scale.set(1.8, 0.55, 1)
-          const a = (p / 5) * Math.PI * 2
-          petal.position.set(Math.cos(a) * 0.05, 0.015, Math.sin(a) * 0.05)
-          petal.rotation.set(0, -a, 0.35)
-          petal.castShadow = true
-          f.add(petal)
-        }
-        const core = new THREE.Mesh(new THREE.SphereGeometry(0.038, 10, 8), flowerCoreMat)
-        core.position.y = 0.04
-        f.add(core)
-        g.add(f)
-      }
+      const flowerAt: { anchor: THREE.Vector3; angle: number }[] = [
+        { anchor: curve.getPoint(0.58), angle: 1.1 },
+        ...shoots.map((s) => ({ anchor: s.to, angle: s.angle })),
+      ]
+      flowerAt.forEach((item, i) => {
+        const anchor = item.anchor.clone()
+        const angle = item.angle
+        // çiçek sapı dışa ve yukarı uzanır, çiçek yaprak koltuğundan dışarı bakar
+        const head = anchor
+          .clone()
+          .add(new THREE.Vector3(Math.cos(angle) * 0.1, 0.11 + i * 0.015, Math.sin(angle) * 0.1))
+        this.branch(g, anchor, head, 0.005)
+        const face = new THREE.Vector3(Math.cos(angle) * 0.85, 0.55, Math.sin(angle) * 0.85)
+        this.flower(g, head, face, 0.055, flowerMat, flowerCoreMat)
+      })
     }
 
     if (stage >= 5) {
       const podMat = new THREE.MeshStandardMaterial({ color: 0x8cbe52, roughness: 0.5 })
       const tipMat = new THREE.MeshStandardMaterial({ color: 0x6d9a3c, roughness: 0.6 })
+      const up = new THREE.Vector3(0, 1, 0)
       for (let i = 0; i < 3; i++) {
+        const anchor = curve.getPoint(0.4 + i * 0.17)
+        const angle = i * 2.399 + 0.7
+        const base = anchor
+          .clone()
+          .add(new THREE.Vector3(Math.cos(angle) * 0.06, 0.02, Math.sin(angle) * 0.06))
+        this.branch(g, anchor, base, 0.006)
         const pod = new THREE.Group()
-        const angle = i * 2.1 + 0.7
-        pod.position.set(Math.cos(angle) * 0.24, top * (0.52 + i * 0.14), Math.sin(angle) * 0.24)
-        const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.062, 0.3, 6, 14), podMat)
+        pod.position.copy(base)
+        // bakla dışa ve aşağı doğru sarkar
+        const dir = new THREE.Vector3(Math.cos(angle) * 0.8, -0.6, Math.sin(angle) * 0.8).normalize()
+        pod.quaternion.setFromUnitVectors(up, dir)
+        const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.058, 0.28, 6, 14), podMat)
+        body.position.y = 0.2
         body.scale.set(1, 1, 0.66)
         body.castShadow = true
         pod.add(body)
-        const tip = new THREE.Mesh(new THREE.ConeGeometry(0.034, 0.12, 10), tipMat)
-        tip.position.y = 0.23
+        const tip = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.11, 10), tipMat)
+        tip.position.y = 0.42
         pod.add(tip)
         for (let b = 0; b < 3; b++) {
-          const bean = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 9), podMat)
-          bean.scale.set(0.62, 1.05, 1)
-          bean.position.set(0, -0.09 + b * 0.09, 0.043)
+          const bean = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 9), podMat)
+          bean.scale.set(0.6, 1.05, 1)
+          bean.position.set(0, 0.11 + b * 0.085, 0.04)
           pod.add(bean)
         }
-        pod.rotation.set(0.5, angle, 1.05)
         g.add(pod)
       }
     }
@@ -1039,89 +1189,89 @@ export class PlantScene {
 
   private buildSunflower(g: THREE.Group, stage: number) {
     const top = stage >= 5 ? 1.5 : stage >= 4 ? 1.42 : 1.02
-    this.stem(g, [
+    const pts: [number, number, number][] = [
       [0, 0, 0],
       [0.03, top * 0.3, 0.02],
       [-0.04, top * 0.62, -0.02],
       [0.02, top * 0.85, 0.01],
       [0, top, 0],
-    ], 0.04)
+    ]
+    this.stem(g, pts, 0.04)
+    const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)))
 
-    const leaves = stage >= 4 ? 8 : 7
+    const leaves = stage >= 4 ? 8 : 6
     for (let i = 0; i < leaves; i++) {
-      const y = 0.15 + (i / leaves) * (top - 0.28)
-      const angle = i * 2.4 + 0.4
+      const t = 0.14 + (i / Math.max(1, leaves - 1)) * 0.66
+      const p = curve.getPoint(t)
+      const lower = 1 - i / Math.max(1, leaves - 1)
+      const angle = i * 2.399 + 0.55
       this.leaf(g, {
-        y,
+        x: p.x,
+        y: p.y,
+        z: p.z,
         angle,
-        length: 0.34 + (i / leaves) * 0.12,
-        width: 0.21,
-        tilt: 0.18 + (i % 3) * 0.12,
+        // alt yapraklar daha büyük, üsttekiler küçülür
+        length: 0.38 + lower * 0.16,
+        width: 0.23 + lower * 0.04,
+        // alt yapraklar daha çok sarkar
+        tilt: 0.18 + (i / Math.max(1, leaves - 1)) * 0.14,
         color: i % 2 === 0 ? 1 : undefined,
-        x: Math.cos(angle) * 0.02,
-        z: Math.sin(angle) * 0.02,
-        curl: 0.26,
+        curl: 0.24,
       })
     }
 
     const budY = top
     if (stage === 4) {
-      const bud = new THREE.Group()
-      bud.position.set(0, budY, 0)
-      const greenMat = new THREE.MeshStandardMaterial({ color: 0x5f9a43, roughness: 0.65 })
-      const base = new THREE.Mesh(new THREE.SphereGeometry(0.19, 20, 14), greenMat)
-      base.scale.set(1, 1, 0.8)
-      base.castShadow = true
-      bud.add(base)
-      const petalMat = new THREE.MeshStandardMaterial({
-        color: 0xf4c64a,
-        roughness: 0.5,
-        side: THREE.DoubleSide,
-      })
-      const budPetal = petalGeometry(0.22, 0.055)
-      for (let i = 0; i < 14; i++) {
-        const a = (i / 14) * Math.PI * 2
-        const petal = new THREE.Mesh(budPetal, petalMat)
-        petal.position.set(Math.cos(a) * 0.16, Math.sin(a) * 0.16, 0.09)
-        petal.rotation.z = a - Math.PI / 2
-        bud.add(petal)
-      }
-      bud.rotation.x = -0.15
-      g.add(bud)
+      // Çiçeklenme: taç yapraklar tam açık, merkezde tüp çiçekler.
+      const head = this.makeSunflowerHead(0.38, 1, 0.15)
+      head.position.set(0, budY + 0.05, 0.03)
+      head.rotation.x = -0.2
+      g.add(head)
     }
 
     if (stage >= 5) {
-      const head = this.makeSunflowerHead(0.4)
-      head.position.set(0, budY + 0.08, 0.03)
-      head.rotation.x = -0.18
-      head.rotation.z = 0.04
+      // Tohumlar olgunlaştı: tabla ağırlaşır, baş öne eğilir.
+      const head = this.makeSunflowerHead(0.42, 0.95, 1)
+      head.position.set(0, budY + 0.02, 0.06)
+      head.rotation.x = -0.52
       g.add(head)
     }
   }
 
-  private makeSunflowerHead(radius: number) {
+  /**
+   * Ayçiçeği tablası.
+   * @param bloom 0 = tomurcuk, 1 = tam açmış taç yapraklar.
+   * @param seedy 0 = sarı tüp çiçekler, 1 = kahverengi olgun tohumlar.
+   */
+  private makeSunflowerHead(radius: number, bloom: number, seedy: number) {
     const head = new THREE.Group()
+    const m = clamp(bloom)
+    const sd = clamp(seedy)
 
     // yeşil çanak
     const backMat = new THREE.MeshStandardMaterial({ color: 0x5f9c42, roughness: 0.72 })
-    const back = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.72, radius * 0.5, 0.1, 40), backMat)
+    const back = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * lerp(0.6, 0.74, m), radius * 0.5, 0.1, 40),
+      backMat,
+    )
     back.rotation.x = Math.PI / 2
-    back.position.z = -0.04
+    back.position.z = -0.045
     back.castShadow = true
     head.add(back)
 
-    // sepaller
-    const sepalGeo = petalGeometry(radius * 0.34, radius * 0.11)
-    for (let i = 0; i < 14; i++) {
-      const a = (i / 14) * Math.PI * 2
+    // sepaller: tomurcukta daha belirgin, olgunda arkada kalır
+    const sepalGeo = petalGeometry(radius * lerp(0.44, 0.32, m), radius * 0.11)
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2
       const sepal = new THREE.Mesh(sepalGeo, backMat)
-      sepal.position.z = -0.07
+      sepal.position.z = lerp(0.01, -0.075, m)
       sepal.rotation.z = a - Math.PI / 2
+      sepal.rotation.x = lerp(0.25, 0.05, m)
       head.add(sepal)
     }
 
-    // taç yapraklar: iki temiz sıra
-    const petalGeo = petalGeometry(radius * 0.62, radius * 0.15)
+    // taç yapraklar: olgunlaştıkça tam açılır
+    const petalGeo = petalGeometry(radius * lerp(0.52, 0.68, m), radius * lerp(0.13, 0.16, m))
     const petalMatA = new THREE.MeshStandardMaterial({
       color: 0xf9d24a,
       roughness: 0.42,
@@ -1134,35 +1284,51 @@ export class PlantScene {
     })
     for (let row = 0; row < 2; row++) {
       const count = 16
-      const ring = radius * (row === 0 ? 0.62 : 0.58)
+      const ring = radius * lerp(0.54, 0.64, m)
       for (let i = 0; i < count; i++) {
         const a = (i / count) * Math.PI * 2 + row * 0.2
         const petal = new THREE.Mesh(petalGeo, row === 0 ? petalMatA : petalMatB)
         petal.scale.setScalar(row === 0 ? 1 : 0.86)
-        petal.position.set(Math.cos(a) * ring, Math.sin(a) * ring, row * 0.012)
+        petal.position.set(
+          Math.cos(a) * ring,
+          Math.sin(a) * ring,
+          row * 0.012 + lerp(0.055, 0.008, m),
+        )
         petal.rotation.z = a - Math.PI / 2
+        // tomurcukta yapraklar hafifçe öne kıvrık, olgunda düz
+        petal.rotation.x = lerp(-0.3, 0, m)
         petal.castShadow = true
         head.add(petal)
       }
     }
 
-    // tohum diski
-    const discMat = new THREE.MeshStandardMaterial({ color: 0x6d4520, roughness: 0.95 })
-    const disc = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.6, radius * 0.58, 0.09, 48), discMat)
+    // merkez: önce yeşil-sarı küçük tüp çiçekler, sonra kahverengi tohum diski
+    const discRadius = radius * lerp(0.52, 0.6, m)
+    const discMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(0xd8c25c).lerp(new THREE.Color(0x6d4520), sd),
+      roughness: 0.9,
+    })
+    const disc = new THREE.Mesh(
+      new THREE.CylinderGeometry(discRadius, discRadius * 0.96, 0.09, 48),
+      discMat,
+    )
     disc.rotation.x = Math.PI / 2
-    disc.position.z = 0.03
+    disc.position.z = 0.026
     head.add(disc)
 
-    const seedGeo = new THREE.SphereGeometry(0.019, 6, 5)
-    const seedMat = new THREE.MeshStandardMaterial({ color: 0x8a6034, roughness: 0.9 })
-    const count = 110
-    const inst = new THREE.InstancedMesh(seedGeo, seedMat, count)
+    const dotGeo = new THREE.SphereGeometry(lerp(0.03, 0.018, sd), 6, 5)
+    const dotMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(0xe6cf7c).lerp(new THREE.Color(0x8a6034), sd),
+      roughness: 0.9,
+    })
+    const count = 130
+    const inst = new THREE.InstancedMesh(dotGeo, dotMat, count)
     const dummy = new THREE.Object3D()
     for (let i = 0; i < count; i++) {
-      const r = radius * 0.55 * Math.sqrt((i + 0.5) / count)
+      const r = discRadius * 0.94 * Math.sqrt((i + 0.5) / count)
       const a = i * 2.39996
-      dummy.position.set(Math.cos(a) * r, Math.sin(a) * r, 0.078)
-      dummy.scale.set(1, 1, 0.5)
+      dummy.position.set(Math.cos(a) * r, Math.sin(a) * r, 0.062 + sd * 0.012)
+      dummy.scale.set(1, 1, 0.6)
       dummy.rotation.set(0, 0, 0)
       dummy.updateMatrix()
       inst.setMatrixAt(i, dummy.matrix)
@@ -1172,55 +1338,60 @@ export class PlantScene {
   }
 
   private buildTomato(g: THREE.Group, stage: number) {
-    const top = stage >= 5 ? 1.12 : stage >= 4 ? 1.05 : 0.8
-    this.stem(g, [
+    const top = stage >= 5 ? 1.16 : stage >= 4 ? 1.08 : 0.86
+    const pts: [number, number, number][] = [
       [0, 0, 0],
       [0.03, top * 0.3, 0.02],
       [-0.03, top * 0.6, -0.02],
-      [0.02, top, 0],
-    ], 0.032)
+      [0.02, top * 0.88, 0.01],
+      [0, top, 0],
+    ]
+    this.stem(g, pts, 0.03)
+    const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)))
 
-    // yan dallar
-    const branchEnds: THREE.Vector3[] = []
-    for (let b = 0; b < 4; b++) {
-      const y = top * (0.26 + b * 0.17)
-      const a = b * 2.1 + 0.6
-      const end = new THREE.Vector3(Math.cos(a) * 0.34, y + 0.2, Math.sin(a) * 0.34)
-      this.branch(g, new THREE.Vector3(0, y, 0), end, 0.013)
-      branchEnds.push(end)
-    }
-
-    const leafCount = 16
+    // Tüysü (5 yaprakçıklı) yapraklar gövde boyunca sarmal dizilir.
+    const leafCount = stage >= 4 ? 7 : 6
     for (let i = 0; i < leafCount; i++) {
-      const y = 0.14 + (i / leafCount) * (top - 0.22)
-      const angle = i * 2.1 + 0.3
-      const side = i % 2 === 0 ? -1 : 1
+      const t = 0.18 + (i / Math.max(1, leafCount - 1)) * 0.7
+      const p = curve.getPoint(t)
+      const angle = i * 2.399 + 0.3
+      const upper = i / Math.max(1, leafCount - 1)
       this.leaf(g, {
-        y,
-        angle: angle + side * 0.25,
-        length: 0.2 + rnd(i) * 0.08,
-        width: 0.1,
-        tilt: 0.22 + rnd(i + 5) * 0.28,
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        angle,
+        length: 0.27 - upper * 0.05,
+        width: 0.12,
+        tilt: 0.24 + (i % 3) * 0.09,
         color: i % 3 === 0 ? 2 : i % 3 === 1 ? 1 : undefined,
-        x: Math.cos(angle) * 0.02,
-        z: Math.sin(angle) * 0.02,
-        curl: 0.42,
+        curl: 0.34,
+        leaflets: 5,
       })
     }
-    for (const end of branchEnds) {
-      for (let k = 0; k < 2; k++) {
-        this.leaf(g, {
-          y: end.y - k * 0.06,
-          angle: Math.atan2(end.z, end.x) + k * 0.9 - 0.45,
-          length: 0.19 - k * 0.03,
-          width: 0.09,
-          tilt: 0.24,
-          color: k === 0 ? 1 : undefined,
-          x: end.x * (1 - k * 0.15),
-          z: end.z * (1 - k * 0.15),
-          curl: 0.42,
-        })
-      }
+
+    // meyve salkımlarını taşıyan yan dallar
+    const shoots: { from: THREE.Vector3; to: THREE.Vector3; angle: number }[] = []
+    for (let b = 0; b < 4; b++) {
+      const from = curve.getPoint(0.3 + b * 0.16)
+      const angle = b * 1.9 + 0.9
+      const to = from
+        .clone()
+        .add(new THREE.Vector3(Math.cos(angle) * 0.26, 0.05, Math.sin(angle) * 0.26))
+      this.branch(g, from, to, 0.012)
+      this.leaf(g, {
+        x: to.x,
+        y: to.y,
+        z: to.z,
+        angle: angle + 0.25,
+        length: 0.24,
+        width: 0.11,
+        tilt: 0.3,
+        color: 1,
+        curl: 0.34,
+        leaflets: 5,
+      })
+      shoots.push({ from, to, angle })
     }
 
     if (stage >= 4) {
@@ -1229,27 +1400,27 @@ export class PlantScene {
         roughness: 0.5,
       })
       const coreMat = new THREE.MeshStandardMaterial({ color: 0xd9a520, roughness: 0.6 })
+      // salkım: kısa bir sap üzerinde yan yana dizilmiş çiçekler
       for (let t = 0; t < 3; t++) {
-        const a = t * 2.2 + 0.4
-        const truss = new THREE.Group()
-        truss.position.set(Math.cos(a) * 0.2, top * (0.55 + t * 0.12), Math.sin(a) * 0.2)
-        for (let f = 0; f < 4; f++) {
-          const flower = new THREE.Group()
-          const fa = (f / 4) * Math.PI * 2
-          flower.position.set(Math.cos(fa) * 0.055, (f % 2) * 0.03, Math.sin(fa) * 0.055)
-          for (let p = 0; p < 5; p++) {
-            const pa = (p / 5) * Math.PI * 2
-            const petal = new THREE.Mesh(new THREE.SphereGeometry(0.033, 8, 6), flowerMat)
-            petal.scale.set(1.8, 0.4, 0.8)
-            petal.position.set(Math.cos(pa) * 0.038, 0, Math.sin(pa) * 0.038)
-            petal.rotation.y = -pa
-            flower.add(petal)
+        const shoot = shoots[t]
+        const dir = new THREE.Vector3(Math.cos(shoot.angle), 0.42, Math.sin(shoot.angle)).normalize()
+        for (let f = 0; f < 3; f++) {
+          const along = 0.06 + f * 0.068
+          const at = shoot.to.clone().addScaledVector(dir, along)
+          if (f > 0) {
+            const prev = shoot.to.clone().addScaledVector(dir, along - 0.068)
+            this.branch(g, prev, at, 0.005)
+          } else {
+            this.branch(g, shoot.to, at, 0.006)
           }
-          const core = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 6), coreMat)
-          flower.add(core)
-          truss.add(flower)
+          // çiçekler dışa ve hafifçe yukarı bakar; polen rüzgârla dökülsün
+          const face = new THREE.Vector3(
+            Math.cos(shoot.angle + (f - 1) * 0.5) * 0.75,
+            0.45,
+            Math.sin(shoot.angle + (f - 1) * 0.5) * 0.75,
+          )
+          this.flower(g, at, face, 0.026, flowerMat, coreMat)
         }
-        g.add(truss)
       }
     }
 
@@ -1263,37 +1434,46 @@ export class PlantScene {
         roughness: 0.4,
       })
       const calyxMat = new THREE.MeshStandardMaterial({ color: 0x4f8f38, roughness: 0.7 })
-      const positions: [number, number, number, number][] = [
-        [0.3, top * 0.42, 0.12, 0.115],
-        [-0.26, top * 0.56, -0.16, 0.1],
-        [0.1, top * 0.34, -0.3, 0.105],
-        [-0.08, top * 0.68, 0.26, 0.088],
-        [0.28, top * 0.7, -0.1, 0.092],
-        [-0.3, top * 0.36, -0.16, 0.085],
-      ]
-      for (let i = 0; i < positions.length; i++) {
-        const [x, y, z, r] = positions[i]
+      // her dalın ucunda sapıyla sarkan bir meyve
+      for (let i = 0; i < shoots.length; i++) {
+        const shoot = shoots[i]
+        const hang = shoot.to
+          .clone()
+          .add(new THREE.Vector3(Math.cos(shoot.angle) * 0.05, -0.11, Math.sin(shoot.angle) * 0.05))
+        this.branch(g, shoot.to, hang, 0.006)
+        const r = 0.095 + rnd(i + 3) * 0.03
         const cluster = new THREE.Group()
-        cluster.position.set(x, y, z)
+        cluster.position.copy(hang)
         const tomato = new THREE.Mesh(
           new THREE.SphereGeometry(r, 22, 18),
           i % 2 === 0 ? tomatoMat : tomatoDark,
         )
+        tomato.position.y = -r * 0.9
         tomato.scale.set(1, 0.88, 1)
         tomato.castShadow = true
         cluster.add(tomato)
         for (let c = 0; c < 5; c++) {
           const a = (c / 5) * Math.PI * 2
-          const leaflet = new THREE.Mesh(
-            new THREE.ConeGeometry(0.035, 0.11, 6),
-            calyxMat,
+          const leaflet = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.1, 6), calyxMat)
+          leaflet.position.set(
+            Math.cos(a) * 0.045,
+            -r * 0.9 + r * 0.8,
+            Math.sin(a) * 0.045,
           )
-          leaflet.position.set(Math.cos(a) * 0.05, r * 0.82, Math.sin(a) * 0.05)
           leaflet.rotation.set(Math.cos(a) * 0.8, 0, Math.sin(a) * 0.8)
           cluster.add(leaflet)
         }
         g.add(cluster)
       }
+      // gövdenin alt kısmında bir salkım daha
+      const lowAnchor = curve.getPoint(0.36)
+      const lowHang = lowAnchor.clone().add(new THREE.Vector3(0.16, -0.1, -0.1))
+      this.branch(g, lowAnchor, lowHang, 0.006)
+      const low = new THREE.Mesh(new THREE.SphereGeometry(0.09, 20, 16), tomatoMat)
+      low.position.copy(lowHang).add(new THREE.Vector3(0, -0.08, 0))
+      low.scale.set(1, 0.88, 1)
+      low.castShadow = true
+      g.add(low)
     }
   }
 
@@ -1304,7 +1484,7 @@ export class PlantScene {
     this.pourPoint.getWorldPosition(pos)
     const mesh = new THREE.Mesh(this.dropletGeometry, this.dropletMaterial)
     mesh.position.copy(pos)
-    const target = new THREE.Vector3(0.1, 1.28, 0.08)
+    const target = new THREE.Vector3(0.1, 1.35, 0.08)
     const dir = target.clone().sub(pos).normalize().multiplyScalar(1.15)
     this.particles.push({
       mesh,
@@ -1344,7 +1524,7 @@ export class PlantScene {
     const mesh = new THREE.Mesh(this.rippleGeometry, mat)
     mesh.rotation.x = -Math.PI / 2
     mesh.position.copy(position)
-    mesh.position.y = 1.255
+    mesh.position.y = 1.348
     this.scene.add(mesh)
     this.ripples.push({ mesh, life: 0 })
   }
@@ -1406,8 +1586,8 @@ export class PlantScene {
       if (!p.landed) {
         p.velocity.y -= 8.5 * dt
         p.mesh.position.addScaledVector(p.velocity, dt)
-        if (p.mesh.position.y <= 1.27) {
-          p.mesh.position.y = 1.27
+        if (p.mesh.position.y <= 1.348) {
+          p.mesh.position.y = 1.348
           if (p.mesh.material === this.dropletMaterial) {
             this.spawnRipple(p.mesh.position)
             this.scene.remove(p.mesh)
