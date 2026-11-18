@@ -7,6 +7,7 @@ import { SceneView } from './components/SceneView'
 import type { PlantScene } from './three/PlantScene'
 import {
   getAdvice,
+  GROWTH_SPEEDS,
   healthLabel,
   nutrientStatus,
   usePlantopia,
@@ -71,6 +72,7 @@ function App() {
     plantSeed,
     waterPlant,
     fertilizePlant,
+    setSpeed,
     dismissModal,
     resetGame,
   } = usePlantopia(manualStage !== null)
@@ -325,6 +327,36 @@ function App() {
                 tone={nutrientInfo.tone}
                 accent="linear-gradient(90deg,#e0b25f,#c98a3a)"
               />
+            </div>
+
+            <div className="speed-control">
+              <div className="speed-control__head">
+                <span className="eyebrow">Büyüme hızı</span>
+                <span className="speed-control__value">
+                  {state.speed === 1 ? 'Normal' : `${state.speed}× hızlı`}
+                </span>
+              </div>
+              <div className="speed-options" role="group" aria-label="Büyüme hızı">
+                {GROWTH_SPEEDS.map((speed) => (
+                  <button
+                    key={speed}
+                    type="button"
+                    className={`speed-option ${state.speed === speed ? 'is-active' : ''}`}
+                    onClick={() => setSpeed(speed)}
+                    aria-pressed={state.speed === speed}
+                    title={
+                      speed === 1
+                        ? 'Normal büyüme hızı'
+                        : `Bitki ${speed} kat daha hızlı büyüsün`
+                    }
+                  >
+                    {speed}×
+                  </button>
+                ))}
+              </div>
+              <p className="speed-control__hint">
+                Hız arttıkça bitki daha çok su ve besin tüketir; bakımı ona göre ayarla.
+              </p>
             </div>
 
             <div className="care-actions">

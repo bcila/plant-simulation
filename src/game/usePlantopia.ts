@@ -6,6 +6,11 @@ export type ModalState =
   | { type: 'complete' }
   | null
 
+/** Büyüme hızı çarpanı. */
+export type GrowthSpeed = 1 | 2 | 3 | 4
+
+export const GROWTH_SPEEDS: GrowthSpeed[] = [1, 2, 3, 4]
+
 export interface GameState {
   plantId: PlantId | null
   stage: number
@@ -13,6 +18,7 @@ export interface GameState {
   water: number
   nutrients: number
   health: number
+  speed: GrowthSpeed
   completed: boolean
   /** Bilgilendirme penceresi gösterilmiş aşamalar. */
   seenStages: number[]
@@ -42,6 +48,7 @@ const INITIAL: GameState = {
   water: 56,
   nutrients: 52,
   health: 100,
+  speed: 1,
   completed: false,
   seenStages: [],
   celebrated: false,
@@ -70,6 +77,10 @@ function loadState(): GameState {
       water: clamp(Number(parsed.water) || 0),
       nutrients: clamp(Number(parsed.nutrients) || 0),
       health: clamp(Number(parsed.health) || 0),
+      speed:
+        parsed.speed === 2 || parsed.speed === 3 || parsed.speed === 4
+          ? parsed.speed
+          : 1,
       completed: Boolean(parsed.completed),
       seenStages: Array.isArray(parsed.seenStages)
         ? parsed.seenStages.filter((s) => typeof s === 'number')
@@ -228,8 +239,8 @@ export function usePlantopia(extraPaused = false) {
         if (!prev.plantId || prev.completed) return prev
 
         const stage = prev.stage
-        const water = clamp(prev.water - (0.09 + stage * 0.03))
-        const nutrients = clamp(prev.nutrients - (0.07 + stage * 0.02))
+        const water = clamp(prev.water - (0.09 + stage * 0.03) * prev.speed)
+        const nutrients = clamp(prev.nutrients - (0.07 + stage * 0.02) * prev.speed)
 
         let healthDelta = 0
         if (water < 22) healthDelta -= 0.9
@@ -246,7 +257,8 @@ export function usePlantopia(extraPaused = false) {
           (1 / STAGE_SECONDS[stage]) *
           careFactor(water, 20, 40, 88) *
           careFactor(nutrients, 18, 38, 88) *
-          (0.15 + (health / 100) * 0.85)
+          (0.15 + (health / 100) * 0.85) *
+          prev.speed
 
         let progress = prev.progress + growth
         let nextStage = stage
@@ -294,8 +306,13 @@ export function usePlantopia(extraPaused = false) {
     setState({
       ...INITIAL,
       plantId,
+      speed: stateRef.current.speed,
       seenStages: [],
     })
+  }
+
+  const setSpeed = (speed: GrowthSpeed) => {
+    setState((prev) => ({ ...prev, speed }))
   }
 
   const waterPlant = (): CareResult => {
@@ -363,6 +380,7 @@ export function usePlantopia(extraPaused = false) {
     plantSeed,
     waterPlant,
     fertilizePlant,
+    setSpeed,
     dismissModal,
     resetGame,
   }

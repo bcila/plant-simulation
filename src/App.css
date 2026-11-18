@@ -620,6 +620,73 @@
   box-shadow: inset 0 1px 2px rgba(70, 90, 60, 0.12), 0 0 0 1.5px rgba(196, 86, 63, 0.35);
 }
 
+/* ============ büyüme hızı ============ */
+
+.speed-control {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: #f6f8f0;
+  border: 1px solid #e8eddc;
+}
+
+.speed-control__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.speed-control__value {
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--accent);
+}
+
+.speed-options {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.speed-option {
+  padding: 7px 4px;
+  border-radius: 10px;
+  border: 1px solid #dfe6cf;
+  background: #fff;
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--ink-soft);
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease,
+    transform 0.15s ease;
+}
+
+.speed-option:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.speed-option:active {
+  transform: scale(0.96);
+}
+
+.speed-option.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  box-shadow: 0 8px 16px -10px var(--accent);
+}
+
+.speed-control__hint {
+  margin-top: 8px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink-faint);
+}
+
 /* ============ bakım butonları ============ */
 
 .care-actions {
